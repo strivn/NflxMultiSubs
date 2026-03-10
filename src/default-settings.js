@@ -20,6 +20,7 @@ const kDefaultSettings = {
   // bcp47 code of the last used language
   secondaryLanguageLastUsed: '',
   secondaryLanguageLastUsedIsCaption: false,
+  showPinyin: true,
 };
 
 module.exports = kDefaultSettings;

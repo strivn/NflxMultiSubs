@@ -98,6 +98,12 @@ function renderActiveSettings() {
   // secondary font color
   document.getElementById('secondary-color').value = settings.secondaryTextColor || "#ffffff";
 
+  // pinyin toggle
+  const pinyinToggle = document.getElementById('pinyin-toggle');
+  if (pinyinToggle) {
+    pinyinToggle.checked = settings.showPinyin !== false;
+  }
+
   // secondary language
   const secondaryLanguageId = secondaryLanguagePresets.findIndex(k => (k.secondaryLanguageMode === settings.secondaryLanguageMode));
   if (secondaryLanguageId !== -1) {
@@ -212,6 +218,12 @@ window.addEventListener('load', evt => {
     onChange: color => {
       updateSecondaryColor(color.hex.slice(0, 7));
     }
+  });
+
+  document.getElementById('pinyin-toggle').addEventListener('change', evt => {
+    settings = Object.assign(settings, { showPinyin: evt.target.checked });
+    uploadSettings();
+    renderActiveSettings();
   });
 
   const secondaryLanguage = document.querySelectorAll('.settings-secondary-lang > div');
