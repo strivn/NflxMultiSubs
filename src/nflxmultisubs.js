@@ -1,5 +1,6 @@
 const console = require('./console');
 const JSZip = require('jszip');
+const { pinyin } = require('pinyin-pro');
 const kDefaultSettings = require('./default-settings');
 const PlaybackRateController = require('./playback-rate-controller');
 
@@ -300,7 +301,7 @@ class TextSubtitle extends SubtitleBase {
     );
     text.setAttributeNS(null, 'opacity', options.secondaryTextOpacity);
     text.style.fontSize = `${fontSize * options.secondaryTextScale}px`;
-    text.style.fontFamily = 'Arial, Helvetica';
+    text.style.fontFamily = /^zh\b/i.test(this.bcp47) ? CJK_FONT_FAMILY : 'Arial, Helvetica';
     text.style.fill = options.secondaryTextColor;
     text.style.stroke = 'black';
 
@@ -314,6 +315,90 @@ class TextSubtitle extends SubtitleBase {
     });
 
     return [text];
+  }
+}
+
+const CJK_FONT_FAMILY = '"Netflix Sans", SimHei, "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Noto Sans TC", sans-serif';
+
+class PinyinSubtitle extends TextSubtitle {
+  constructor(...args) {
+    super(...args);
+  }
+
+  _render(lines, options) {
+    if (!options.showPinyin) {
+      return super._render(lines, options);
+    }
+
+    const fontSize = Math.ceil(this.extentHeight / 30);
+    const scaledFontSize = fontSize * options.secondaryTextScale;
+    const pinyinFontSize = scaledFontSize * 0.55;
+    const lineHeight = scaledFontSize + pinyinFontSize + 4;
+
+    const textContent = lines.map(line => line.text).join('\n').split('\n');
+    const elements = [];
+
+    const baseY = this.extentHeight * (options.lowerBaselinePos + 0.01);
+
+    textContent.forEach((line, lineIndex) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+
+      const pinyinResult = pinyin(trimmed, { type: 'array', toneType: 'symbol' });
+      const chars = Array.from(trimmed);
+
+      const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+      const yOffset = baseY + lineIndex * lineHeight;
+
+      // measure approximate total width to center the group
+      const charWidth = scaledFontSize * 1.1;
+      const totalWidth = chars.length * charWidth;
+      const startX = (this.extentWidth - totalWidth) / 2 + charWidth / 2;
+
+      chars.forEach((char, i) => {
+        const x = startX + i * charWidth;
+
+        // pinyin annotation above
+        const pinyinText = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        pinyinText.setAttributeNS(null, 'x', x);
+        pinyinText.setAttributeNS(null, 'y', yOffset);
+        pinyinText.setAttributeNS(null, 'text-anchor', 'middle');
+        pinyinText.setAttributeNS(null, 'alignment-baseline', 'hanging');
+        pinyinText.setAttributeNS(null, 'dominant-baseline', 'hanging');
+        pinyinText.setAttributeNS(null, 'paint-order', 'stroke');
+        pinyinText.setAttributeNS(null, 'stroke', 'black');
+        pinyinText.setAttributeNS(null, 'stroke-width', `${0.8 * options.secondaryTextStroke}px`);
+        pinyinText.setAttributeNS(null, 'opacity', options.secondaryTextOpacity);
+        pinyinText.style.fontSize = `${pinyinFontSize}px`;
+        pinyinText.style.fontFamily = 'Arial, Helvetica, sans-serif';
+        pinyinText.style.fill = options.secondaryTextColor;
+        pinyinText.style.stroke = 'black';
+        pinyinText.textContent = pinyinResult[i] || '';
+        g.appendChild(pinyinText);
+
+        // hanzi character below
+        const hanziText = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+        hanziText.setAttributeNS(null, 'x', x);
+        hanziText.setAttributeNS(null, 'y', yOffset + pinyinFontSize + 2);
+        hanziText.setAttributeNS(null, 'text-anchor', 'middle');
+        hanziText.setAttributeNS(null, 'alignment-baseline', 'hanging');
+        hanziText.setAttributeNS(null, 'dominant-baseline', 'hanging');
+        hanziText.setAttributeNS(null, 'paint-order', 'stroke');
+        hanziText.setAttributeNS(null, 'stroke', 'black');
+        hanziText.setAttributeNS(null, 'stroke-width', `${1.0 * options.secondaryTextStroke}px`);
+        hanziText.setAttributeNS(null, 'opacity', options.secondaryTextOpacity);
+        hanziText.style.fontSize = `${scaledFontSize}px`;
+        hanziText.style.fontFamily = CJK_FONT_FAMILY;
+        hanziText.style.fill = options.secondaryTextColor;
+        hanziText.style.stroke = 'black';
+        hanziText.textContent = char;
+        g.appendChild(hanziText);
+      });
+
+      elements.push(g);
+    });
+
+    return elements;
   }
 }
 
@@ -437,6 +522,10 @@ class ImageSubtitle extends SubtitleBase {
 
 class SubtitleFactory {
   // track: manifest.textTracks[...]
+  static _isChinese(bcp47) {
+    return /^zh\b/i.test(bcp47);
+  }
+
   static build(track) {
     const isImageBased = Object.values(track.ttDownloadables).some(d => d.isImage);
     const isCaption = track.rawTrackType === 'closedcaptions';
@@ -446,6 +535,14 @@ class SubtitleFactory {
     if (!track.hydrated) {
       return new DehydratedSubtitle(lang, bcp47);
     }
+
+    // For Chinese tracks, prefer text-based rendering with pinyin support
+    // even when image-based tracks are available
+    if (this._isChinese(bcp47)) {
+      const textSub = this._buildPinyin(track, lang, bcp47, isCaption);
+      if (textSub) return textSub;
+    }
+
     if (isImageBased) {
       return this._buildImageBased(track, lang, bcp47, isCaption);
     }
@@ -510,6 +607,23 @@ class SubtitleFactory {
       urls = d.urls.map(t => t.url);
     }
     return new TextSubtitle(lang, bcp47, urls, isCaption);
+  }
+
+  static _buildPinyin(track, lang, bcp47, isCaption) {
+    const targetProfile = 'dfxp-ls-sdh';
+    const d = track.ttDownloadables[targetProfile];
+    if (!d) {
+      console.debug(`Cannot find text profile "${targetProfile}" for Chinese track ${lang}, falling back`);
+      return null;
+    }
+    let urls;
+    if (d.downloadUrls) {
+      urls = Object.values(d.downloadUrls);
+    } else {
+      urls = d.urls.map(t => t.url);
+    }
+    console.log(`Building PinyinSubtitle for "${lang}" (${bcp47})`);
+    return new PinyinSubtitle(lang, bcp47, urls, isCaption);
   }
 }
 

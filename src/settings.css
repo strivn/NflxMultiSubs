@@ -91,6 +91,22 @@ footer {
   margin-bottom: 10px;
 }
 
+.settings-pinyin label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: hsl(0, 0%, 30%);
+  padding: 4px 0;
+}
+
+.settings-pinyin input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  cursor: pointer;
+  accent-color: hsl(0, 70%, 50%);
+}
+
 .settings-secondary-lang {
   transition: all 1s;
 }
