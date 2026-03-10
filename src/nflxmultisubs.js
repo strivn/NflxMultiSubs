@@ -233,6 +233,8 @@ class DehydratedSubtitle extends SubtitleBase {
   }
 }
 
+const CJK_FONT_FAMILY = '"Netflix Sans", SimHei, "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Noto Sans TC", sans-serif';
+
 class TextSubtitle extends SubtitleBase {
   constructor(...args) {
     super(...args);
@@ -318,13 +320,7 @@ class TextSubtitle extends SubtitleBase {
   }
 }
 
-const CJK_FONT_FAMILY = '"Netflix Sans", SimHei, "Microsoft YaHei", "PingFang SC", "Noto Sans SC", "Noto Sans TC", sans-serif';
-
 class PinyinSubtitle extends TextSubtitle {
-  constructor(...args) {
-    super(...args);
-  }
-
   _render(lines, options) {
     if (!options.showPinyin) {
       return super._render(lines, options);
@@ -350,7 +346,7 @@ class PinyinSubtitle extends TextSubtitle {
       const g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
       const yOffset = baseY + lineIndex * lineHeight;
 
-      // measure approximate total width to center the group
+      // approximate total width to center the group horizontally
       const charWidth = scaledFontSize * 1.1;
       const totalWidth = chars.length * charWidth;
       const startX = (this.extentWidth - totalWidth) / 2 + charWidth / 2;
@@ -359,38 +355,12 @@ class PinyinSubtitle extends TextSubtitle {
         const x = startX + i * charWidth;
 
         // pinyin annotation above
-        const pinyinText = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-        pinyinText.setAttributeNS(null, 'x', x);
-        pinyinText.setAttributeNS(null, 'y', yOffset);
-        pinyinText.setAttributeNS(null, 'text-anchor', 'middle');
-        pinyinText.setAttributeNS(null, 'alignment-baseline', 'hanging');
-        pinyinText.setAttributeNS(null, 'dominant-baseline', 'hanging');
-        pinyinText.setAttributeNS(null, 'paint-order', 'stroke');
-        pinyinText.setAttributeNS(null, 'stroke', 'black');
-        pinyinText.setAttributeNS(null, 'stroke-width', `${0.8 * options.secondaryTextStroke}px`);
-        pinyinText.setAttributeNS(null, 'opacity', options.secondaryTextOpacity);
-        pinyinText.style.fontSize = `${pinyinFontSize}px`;
-        pinyinText.style.fontFamily = 'Arial, Helvetica, sans-serif';
-        pinyinText.style.fill = options.secondaryTextColor;
-        pinyinText.style.stroke = 'black';
+        const pinyinText = this._createSvgText(x, yOffset, options, pinyinFontSize, 'Arial, Helvetica, sans-serif', 0.8);
         pinyinText.textContent = pinyinResult[i] || '';
         g.appendChild(pinyinText);
 
         // hanzi character below
-        const hanziText = document.createElementNS('http://www.w3.org/2000/svg', 'text');
-        hanziText.setAttributeNS(null, 'x', x);
-        hanziText.setAttributeNS(null, 'y', yOffset + pinyinFontSize + 2);
-        hanziText.setAttributeNS(null, 'text-anchor', 'middle');
-        hanziText.setAttributeNS(null, 'alignment-baseline', 'hanging');
-        hanziText.setAttributeNS(null, 'dominant-baseline', 'hanging');
-        hanziText.setAttributeNS(null, 'paint-order', 'stroke');
-        hanziText.setAttributeNS(null, 'stroke', 'black');
-        hanziText.setAttributeNS(null, 'stroke-width', `${1.0 * options.secondaryTextStroke}px`);
-        hanziText.setAttributeNS(null, 'opacity', options.secondaryTextOpacity);
-        hanziText.style.fontSize = `${scaledFontSize}px`;
-        hanziText.style.fontFamily = CJK_FONT_FAMILY;
-        hanziText.style.fill = options.secondaryTextColor;
-        hanziText.style.stroke = 'black';
+        const hanziText = this._createSvgText(x, yOffset + pinyinFontSize + 2, options, scaledFontSize, CJK_FONT_FAMILY, 1.0);
         hanziText.textContent = char;
         g.appendChild(hanziText);
       });
@@ -399,6 +369,24 @@ class PinyinSubtitle extends TextSubtitle {
     });
 
     return elements;
+  }
+
+  _createSvgText(x, y, options, fontSize, fontFamily, strokeScale) {
+    const text = document.createElementNS('http://www.w3.org/2000/svg', 'text');
+    text.setAttributeNS(null, 'x', x);
+    text.setAttributeNS(null, 'y', y);
+    text.setAttributeNS(null, 'text-anchor', 'middle');
+    text.setAttributeNS(null, 'alignment-baseline', 'hanging');
+    text.setAttributeNS(null, 'dominant-baseline', 'hanging');
+    text.setAttributeNS(null, 'paint-order', 'stroke');
+    text.setAttributeNS(null, 'stroke', 'black');
+    text.setAttributeNS(null, 'stroke-width', `${strokeScale * options.secondaryTextStroke}px`);
+    text.setAttributeNS(null, 'opacity', options.secondaryTextOpacity);
+    text.style.fontSize = `${fontSize}px`;
+    text.style.fontFamily = fontFamily;
+    text.style.fill = options.secondaryTextColor;
+    text.style.stroke = 'black';
+    return text;
   }
 }
 
@@ -539,7 +527,7 @@ class SubtitleFactory {
     // For Chinese tracks, prefer text-based rendering with pinyin support
     // even when image-based tracks are available
     if (this._isChinese(bcp47)) {
-      const textSub = this._buildPinyin(track, lang, bcp47, isCaption);
+      const textSub = this._buildTextBased(track, lang, bcp47, isCaption, PinyinSubtitle);
       if (textSub) return textSub;
     }
 
@@ -593,7 +581,7 @@ class SubtitleFactory {
     return new ImageSubtitle(lang, bcp47, urls, isCaption);
   }
 
-  static _buildTextBased(track, lang, bcp47, isCaption) {
+  static _buildTextBased(track, lang, bcp47, isCaption, SubClass = TextSubtitle) {
     const targetProfile = 'dfxp-ls-sdh';
     const d = track.ttDownloadables[targetProfile];
     if (!d) {
@@ -606,24 +594,7 @@ class SubtitleFactory {
     } else {
       urls = d.urls.map(t => t.url);
     }
-    return new TextSubtitle(lang, bcp47, urls, isCaption);
-  }
-
-  static _buildPinyin(track, lang, bcp47, isCaption) {
-    const targetProfile = 'dfxp-ls-sdh';
-    const d = track.ttDownloadables[targetProfile];
-    if (!d) {
-      console.debug(`Cannot find text profile "${targetProfile}" for Chinese track ${lang}, falling back`);
-      return null;
-    }
-    let urls;
-    if (d.downloadUrls) {
-      urls = Object.values(d.downloadUrls);
-    } else {
-      urls = d.urls.map(t => t.url);
-    }
-    console.log(`Building PinyinSubtitle for "${lang}" (${bcp47})`);
-    return new PinyinSubtitle(lang, bcp47, urls, isCaption);
+    return new SubClass(lang, bcp47, urls, isCaption);
   }
 }
 
